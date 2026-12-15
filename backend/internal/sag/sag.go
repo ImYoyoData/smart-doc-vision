@@ -122,6 +122,9 @@ func (c *Client) execute(ctx context.Context, args ...string) ([]byte, error) {
 
 // ListRoots returns every directory registered in the SAG knowledge base.
 func (c *Client) ListRoots(ctx context.Context) ([]Root, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	stdout, err := c.execute(ctx, "list", "--json")
 	if err != nil {
 		return nil, err
@@ -166,6 +169,9 @@ type searchResponse struct {
 // Search runs one SAG semantic search against exactly one indexed directory.
 // The returned passages are original source text with file paths and line ranges.
 func (c *Client) Search(ctx context.Context, dir, query string, limit int) ([]Passage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return nil, fmt.Errorf("知识库目录不能为空")
@@ -211,6 +217,9 @@ func (c *Client) Search(ctx context.Context, dir, query string, limit int) ([]Pa
 // Retrieve searches each selected directory separately (one directory per SAG
 // call) and merges deduplicated passages round-robin, capped at limit.
 func (c *Client) Retrieve(ctx context.Context, dirs []string, query string, limit int) ([]Passage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if limit < 1 || limit > 100 {
 		limit = DefaultLimit
 	}
@@ -279,7 +288,8 @@ func passageKey(passage Passage) string {
 }
 
 // NormalizePath removes the Windows extended-length prefix SAG reports and
-// cleans separators while preserving the original absolute path.
+// cleans separators while preserving the original absolute path. Windows-style
+// paths are normalized identically on every OS so CLI output stays stable.
 func NormalizePath(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -290,7 +300,53 @@ func NormalizePath(value string) string {
 	} else if strings.HasPrefix(value, `\\?\`) {
 		value = strings.TrimPrefix(value, `\\?\`)
 	}
+	if isWindowsPath(value) {
+		return cleanWindowsPath(value)
+	}
 	return filepath.Clean(value)
+}
+
+func isWindowsPath(value string) bool {
+	if strings.HasPrefix(value, `\\`) {
+		return true
+	}
+	if len(value) >= 2 && value[1] == ':' {
+		first := value[0]
+		return (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+	}
+	return false
+}
+
+func cleanWindowsPath(value string) string {
+	value = strings.ReplaceAll(value, "/", `\`)
+	unc := strings.HasPrefix(value, `\\`)
+	rest := value
+	if unc {
+		rest = strings.TrimLeft(value, `\`)
+	}
+	parts := strings.Split(rest, `\`)
+	cleaned := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." && len(cleaned) > 0 {
+			last := cleaned[len(cleaned)-1]
+			isDriveRoot := len(cleaned) == 1 && len(last) == 2 && last[1] == ':'
+			if !isDriveRoot && last != ".." {
+				cleaned = cleaned[:len(cleaned)-1]
+				continue
+			}
+		}
+		cleaned = append(cleaned, part)
+	}
+	if unc {
+		return `\\` + strings.Join(cleaned, `\`)
+	}
+	if len(cleaned) == 1 && len(cleaned[0]) == 2 && cleaned[0][1] == ':' {
+		return cleaned[0] + `\`
+	}
+	return strings.Join(cleaned, `\`)
 }
 
 // Citations extracts source locations for every non-empty passage.

@@ -434,15 +434,12 @@ func auditSnapshotJSON(audit model.Audit, triggers map[string]string) string {
 	_ = model.DecodeJSON(audit.Rules, &rules)
 	_ = model.DecodeJSON(audit.Routes, &routes)
 	_ = model.DecodeJSON(audit.KnowledgeDirs, &knowledgeDirs)
-	if knowledgeDirs == nil {
-		knowledgeDirs = []string{}
-	}
 	payload := map[string]any{
 		"name": audit.Name, "code": audit.Code, "description": audit.Description,
 		"media_types": mediaTypes, "decision_mode": audit.DecisionMode,
 		"categories": categories, "review_prompt": audit.ReviewPrompt,
-		"knowledge_dirs": knowledgeDirs,
-		"rules":          rules, "routes": routes, "default_result": audit.DefaultResult,
+		"knowledge_dir_count": len(knowledgeDirs),
+		"rules":               rules, "routes": routes, "default_result": audit.DefaultResult,
 		"on_model_fail": audit.OnModelFail, "dedupe_window_sec": audit.DedupeWindowSec,
 	}
 	if len(triggers) > 0 {
@@ -784,6 +781,6 @@ const assistantSystemPrompt = `你是「智审图档 SmartDoc Vision」的审核
   - redis_trigger.stream 是要监听的业务队列名；consumer_group 可留空，平台会自动生成；start_position 只能是 "$"（只消费新消息）或 "0"（从头消费）。
   - 新建且用户完全未提及接入方式时，可省略 triggers，平台默认启用开放 API；编辑且用户未提及接入方式时，必须省略 triggers，保持现有触发源不变。
 - 接入方式不能写进 review_prompt、rules 或 routes。
-- 如果【当前配置快照】中有非空 knowledge_dirs（已选择 SAG 知识库目录），review_prompt 必须包含占位符 {{AUDIT_KNOWLEDGE}}，表示运行时注入知识库检索到的原文段落；不要自行复述或编造知识库条款。没有知识库时不要输出该占位符。
+- 如果【当前配置快照】中 knowledge_dir_count > 0（已选择 SAG 知识库目录），review_prompt 必须包含占位符 {{AUDIT_KNOWLEDGE}}，表示运行时注入知识库检索到的原文段落；不要自行复述或编造知识库条款。没有知识库时不要输出该占位符。
 - 编辑已有配置时，只修改用户要求的部分，保留未提及的字段和名称；code 由平台保持原值。
 - 不要输出任何密钥、内网地址或虚构的业务事实。`

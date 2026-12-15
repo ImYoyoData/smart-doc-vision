@@ -1450,7 +1450,7 @@ function buildAssistantCurrentConfig() {
     decision_mode: form.decisionMode,
     categories: form.categories,
     review_prompt: form.reviewPrompt,
-    knowledge_dirs: [...form.knowledgeDirs],
+    knowledge_dir_count: form.knowledgeDirs.length,
     rules,
     routes,
     default_result: form.defaultResult,
