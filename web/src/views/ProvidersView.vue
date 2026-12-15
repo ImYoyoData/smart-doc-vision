@@ -217,7 +217,6 @@ function usageSourceLabel(source: string) {
   if (source === 'SCRIPT_ASSISTANT') return '脚本助手'
   if (source === 'AUDIT_ASSISTANT') return '配置助手'
   if (source === 'LOGS_ASSISTANT') return '日志查询助手'
-  if (source === 'TREATY') return '审核条约'
   return source || '—'
 }
 

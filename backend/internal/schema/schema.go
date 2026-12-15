@@ -19,7 +19,7 @@ import (
 // Version must be bumped whenever model structs change in a way that requires
 // an explicit database structure upgrade. Existing installations compare this
 // value and the live schema when the process starts.
-const Version = "20261101.1"
+const Version = "20261215.1"
 
 type ColumnChange struct {
 	Table    string `json:"table"`

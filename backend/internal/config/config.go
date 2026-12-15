@@ -76,6 +76,9 @@ type Config struct {
 
 	JEVBaseURL string
 	JEVModel   string
+	// SAGBin optionally overrides the local "sag" command used by the audit
+	// knowledge base (SAG2). Empty means the command is resolved from PATH.
+	SAGBin string
 
 	StorageDriver           string
 	StorageLocalDir         string
@@ -293,6 +296,7 @@ func Load() Config {
 		DefaultAISupportsVision: pickBool("DEFAULT_AI_SUPPORTS_VISION", fileCfg.AI.DefaultSupportsVision, dotenvValues, false),
 		JEVBaseURL:              fallbackString(pickString("JEV_BASE_URL", fileCfg.AI.JEVBaseURL, dotenvValues, "https://api.typesafe.ai/v1"), "https://api.typesafe.ai/v1"),
 		JEVModel:                fallbackString(pickString("JEV_MODEL", fileCfg.AI.JEVModel, dotenvValues, "jev-latest"), "jev-latest"),
+		SAGBin:                  strings.TrimSpace(pickString("SAG_BIN", nil, dotenvValues, "")),
 		StorageDriver:           fallbackString(pickString("STORAGE_DRIVER", nil, dotenvValues, "local"), "local"),
 		StorageLocalDir:         fallbackString(pickString("STORAGE_LOCAL_DIR", nil, dotenvValues, filepath.Join("data", "uploads")), filepath.Join("data", "uploads")),
 		StoragePublicBaseURL:    pickString("STORAGE_PUBLIC_BASE_URL", nil, dotenvValues, ""),

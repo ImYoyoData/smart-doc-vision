@@ -3,17 +3,20 @@ package model
 import "time"
 
 type Audit struct {
-	ID            uint64   `gorm:"primaryKey;autoIncrement" json:"id"`
-	ProjectID     uint64   `gorm:"not null;index;index:idx_audit_project_code,unique" json:"project_id"`
-	Name          string   `gorm:"size:64;not null" json:"name"`
-	Code          string   `gorm:"size:32;not null;index:idx_audit_project_code,unique" json:"code"`
-	Description   string   `gorm:"size:255" json:"description"`
-	MediaTypes    JSONText `gorm:"type:text" json:"media_types"`
-	DecisionMode  string   `gorm:"size:16;not null;default:REVIEW" json:"decision_mode"`
-	Categories    JSONText `json:"categories"`
-	ProviderID    uint64   `gorm:"not null;index" json:"provider_id"`
-	ReviewPrompt  string   `gorm:"type:text" json:"review_prompt"`
-	Treaties      JSONText `json:"treaties"`
+	ID           uint64   `gorm:"primaryKey;autoIncrement" json:"id"`
+	ProjectID    uint64   `gorm:"not null;index;index:idx_audit_project_code,unique" json:"project_id"`
+	Name         string   `gorm:"size:64;not null" json:"name"`
+	Code         string   `gorm:"size:32;not null;index:idx_audit_project_code,unique" json:"code"`
+	Description  string   `gorm:"size:255" json:"description"`
+	MediaTypes   JSONText `gorm:"type:text" json:"media_types"`
+	DecisionMode string   `gorm:"size:16;not null;default:REVIEW" json:"decision_mode"`
+	Categories   JSONText `json:"categories"`
+	ProviderID   uint64   `gorm:"not null;index" json:"provider_id"`
+	ReviewPrompt string   `gorm:"type:text" json:"review_prompt"`
+	// KnowledgeDirs stores the selected SAG knowledge-base directories (JSON
+	// string array). During review, passages are retrieved from these folders
+	// with the SAG CLI and injected into the model prompt.
+	KnowledgeDirs JSONText `gorm:"type:text" json:"knowledge_dirs"`
 	Rules         JSONText `json:"rules"`
 	Routes        JSONText `json:"routes"`
 	DefaultResult string   `gorm:"size:16;not null;default:REVIEW" json:"default_result"`
@@ -74,34 +77,6 @@ type AuditCategory struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Result      string `json:"result"`
-}
-
-const (
-	TreatySourceFile = "FILE"
-	TreatySourceText = "TEXT"
-
-	TreatyStatusPARSING = "PARSING"
-	TreatyStatusReady   = "READY"
-	TreatyStatusFailed  = "FAILED"
-)
-
-// AuditTreaty is one parsed document of the review treaty. Only READY
-// documents with compiled content are injected into model prompts.
-type AuditTreaty struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	SourceType    string    `json:"source_type"`
-	FileName      string    `json:"file_name,omitempty"`
-	MimeType      string    `json:"mime_type,omitempty"`
-	Status        string    `json:"status"`
-	Content       string    `json:"content"`
-	OriginalChars int       `json:"original_chars"`
-	ContentChars  int       `json:"content_chars"`
-	Summary       string    `json:"summary,omitempty"`
-	ParseMS       int64     `json:"parse_ms,omitempty"`
-	Error         string    `json:"error,omitempty"`
-	Retryable     bool      `json:"retryable,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
 }
 
 type TriggerSource struct {

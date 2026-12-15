@@ -17,7 +17,6 @@ import {
   NInput,
   NInputNumber,
   NModal,
-  NProgress,
   NSelect,
   NSwitch,
   NTag,
@@ -63,13 +62,12 @@ import AuditIntegrationDrawer from '@/components/AuditIntegrationDrawer.vue'
 import AuditFieldAssistantModal from '@/components/AuditFieldAssistantModal.vue'
 import ResultRoutesEditor from '@/components/ResultRoutesEditor.vue'
 import RuleGroupsEditor from '@/components/RuleGroupsEditor.vue'
-import VirtualTextEditor from '@/components/VirtualTextEditor.vue'
 import TriggerManageModal from '@/components/TriggerManageModal.vue'
 import ScriptLogsModal from '@/components/ScriptLogsModal.vue'
 import VoiceInputButton from '@/components/VoiceInputButton.vue'
 import { analyticsApi, auditApi, metaApi, providerApi } from '@/api'
 import { copyText } from '@/utils/clipboard'
-import type { AssistantUsage, Audit, AuditAssistantConfig, AuditAssistantMessage, AuditAssistantResult, AuditAssistantStep, AuditCategory, AuditTreaty, Provider, RuleTemplate, TriggerSource } from '@/api/types'
+import type { AssistantUsage, Audit, AuditAssistantConfig, AuditAssistantMessage, AuditAssistantResult, AuditAssistantStep, AuditCategory, KnowledgeDir, Provider, RuleTemplate, TriggerSource } from '@/api/types'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useAuthStore } from '@/stores/auth'
 
@@ -98,25 +96,12 @@ const categoryModalShow = ref(false)
 const rulesModalShow = ref(false)
 const routeModalShow = ref(false)
 const policyModalShow = ref(false)
-const treatyModalShow = ref(false)
-const treatyTextModalShow = ref(false)
-const treatyPreviewShow = ref(false)
-const treatyPreviewDoc = ref<AuditTreaty | null>(null)
-const treatyFileInput = ref<HTMLInputElement | null>(null)
-const treatyDocs = ref<AuditTreaty[]>([])
-const treatiesLoading = ref(false)
-const treatyText = ref('')
-const treatyTextName = ref('')
-const treatyTextParsing = ref(false)
-let treatyPollTimer: ReturnType<typeof setInterval> | null = null
-const uploadControllers = new Map<string, AbortController>()
-const treatyPlaceholder = '{{AUDIT_TREATY}}'
-const TREATY_MAX_COUNT = 30
-const TREATY_MAX_FILE_BYTES = 20 * 1024 * 1024
-const treatyAddOptions = [
-  { label: '上传文件（TXT / Markdown / DOCX）', key: 'file' },
-  { label: '录入纯文本', key: 'text' },
-]
+const knowledgeModalShow = ref(false)
+const knowledgeLoading = ref(false)
+const knowledgeDirsAvailable = ref<KnowledgeDir[]>([])
+const knowledgeListError = ref('')
+const knowledgePlaceholder = '{{AUDIT_KNOWLEDGE}}'
+const KNOWLEDGE_MAX_DIRS = 20
 const editing = ref<Audit | null>(null)
 const errorText = ref('')
 const cloneShow = ref(false)
@@ -343,6 +328,7 @@ const form = reactive({
   categories: [] as AuditCategory[],
   providerId: null as number | null,
   reviewPrompt: defaultPrompt,
+  knowledgeDirs: [] as string[],
   rulesPreset: 'standard',
   rulesText: '',
   routesText: defaultRoutesText,
@@ -464,10 +450,9 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
 onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', handleBeforeUnload)
-  stopTreatyPolling()
 })
 watch(modalShow, (show) => {
-  if (!show) stopTreatyPolling()
+  if (!show) closeConfigEditors()
 })
 
 const statusFilterOptions = [
@@ -649,24 +634,101 @@ const policySummary = computed(() =>
   ].join(' · '),
 )
 
-const readyTreaties = computed(() =>
-  treatyDocs.value.filter((treaty) => treaty.status === 'READY' && treaty.content.trim()),
-)
+function knowledgeDirName(path: string) {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/)
+  return parts[parts.length - 1] || path
+}
 
-const treatySummary = computed(() => {
-  const names = readyTreaties.value.slice(0, 3).map((treaty) => treaty.name)
-  const preview = names.length
-    ? `${names.join('、')}${readyTreaties.value.length > names.length ? ` 等 ${readyTreaties.value.length} 份` : ''}`
-    : editing.value
-      ? '尚未添加审核条约，模型仅按审核要求判断'
-      : '保存审核配置后可添加审核条约'
-  return {
-    ready: readyTreaties.value.length,
-    total: treatyDocs.value.length,
-    preview,
-    parsing: treatyDocs.value.some((treaty) => treaty.status === 'PARSING'),
-  }
+function knowledgeDirLabel(path: string) {
+  const item = knowledgeDirsAvailable.value.find((dir) => dir.path === path)
+  return item?.name || knowledgeDirName(path)
+}
+
+const knowledgeSummary = computed(() => {
+  const count = form.knowledgeDirs.length
+  const names = form.knowledgeDirs.slice(0, 3).map((path) => knowledgeDirLabel(path))
+  const preview = count
+    ? `${names.join('、')}${count > names.length ? ` 等 ${count} 个目录` : ''}`
+    : '尚未选择知识库目录，模型仅按审核要求判断'
+  return { count, preview }
 })
+
+interface KnowledgeDirRow extends KnowledgeDir {
+  selected: boolean
+}
+
+const knowledgeRows = computed<KnowledgeDirRow[]>(() => {
+  const rows = new Map<string, KnowledgeDirRow>()
+  for (const item of knowledgeDirsAvailable.value) {
+    rows.set(item.path, { ...item, selected: form.knowledgeDirs.includes(item.path) })
+  }
+  for (const path of form.knowledgeDirs) {
+    if (!rows.has(path)) {
+      rows.set(path, {
+        path,
+        name: knowledgeDirName(path),
+        status: 'missing',
+        count: 0,
+        error: '未在 SAG 知识库中找到该目录，可能已移除或服务未连接',
+        selected: true,
+      })
+    }
+  }
+  return Array.from(rows.values())
+})
+
+const knowledgeRowKey = (row: KnowledgeDirRow) => row.path
+
+function knowledgeStatusLabel(status: string) {
+  if (status === 'ready') return '已就绪'
+  if (status === 'indexing') return '索引中'
+  if (status === 'pending') return '等待索引'
+  if (status === 'partial') return '部分失败'
+  if (status === 'error') return '异常'
+  if (status === 'missing') return '未注册'
+  return status || '未知'
+}
+
+function knowledgeStatusType(status: string): 'default' | 'success' | 'info' | 'warning' | 'error' {
+  if (status === 'ready') return 'success'
+  if (status === 'indexing' || status === 'pending') return 'info'
+  if (status === 'partial') return 'warning'
+  if (status === 'error' || status === 'missing') return 'error'
+  return 'default'
+}
+
+const knowledgeColumns = computed<DataTableColumns<KnowledgeDirRow>>(() => [
+  { type: 'selection' },
+  {
+    title: '目录',
+    key: 'name',
+    minWidth: 340,
+    resizable: true,
+    render: (row) => h('div', { class: 'knowledge-dir-cell' }, [
+      h('strong', row.name || knowledgeDirName(row.path)),
+      h('small', row.path),
+      row.error ? h('small', { class: 'error' }, row.error) : null,
+    ]),
+  },
+  {
+    title: '索引状态',
+    key: 'status',
+    width: 120,
+    align: 'center',
+    render: (row) => h(NTag, {
+      size: 'small',
+      bordered: false,
+      type: knowledgeStatusType(row.status),
+    }, { default: () => knowledgeStatusLabel(row.status) }),
+  },
+  {
+    title: '已索引文件',
+    key: 'count',
+    width: 120,
+    align: 'center',
+    render: (row) => h('span', { class: 'num-cell' }, `${row.count || 0} 个`),
+  },
+])
 
 const exportSummary = computed(() => {
   const target = exportForm.range
@@ -684,433 +746,59 @@ function closeConfigEditors() {
   rulesModalShow.value = false
   routeModalShow.value = false
   policyModalShow.value = false
-  treatyModalShow.value = false
-  treatyTextModalShow.value = false
-  treatyPreviewShow.value = false
-  treatyPreviewDoc.value = null
-  stopTreatyPolling()
-  treatyDocs.value = []
+  knowledgeModalShow.value = false
+  knowledgeListError.value = ''
 }
 
-function treatyStatusLabel(status: string) {
-  if (status === 'UPLOADING') return '上传中'
-  if (status === 'READY') return '已生效'
-  if (status === 'PARSING') return '解析中'
-  if (status === 'FAILED') return '解析失败'
-  return status || '未知'
-}
-
-function treatyStatusType(status: string): 'default' | 'success' | 'info' | 'error' {
-  if (status === 'UPLOADING') return 'info'
-  if (status === 'READY') return 'success'
-  if (status === 'PARSING') return 'info'
-  if (status === 'FAILED') return 'error'
-  return 'default'
-}
-
-function treatySourceLabel(sourceType: string) {
-  return sourceType === 'FILE' ? '文档上传' : '手动文本'
-}
-
-function treatyTimeLabel(value?: string) {
-  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '—'
-}
-
-function treatyDurationLabel(ms?: number) {
-  if (!ms || ms <= 0) return '—'
-  if (ms < 1000) return `${ms}ms`
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-  const minutes = Math.floor(ms / 60000)
-  const seconds = Math.round((ms % 60000) / 1000)
-  return `${minutes}分${seconds}秒`
-}
-
-const treatyColumns = computed<DataTableColumns<AuditTreaty>>(() => [
-  {
-    title: '条约名称',
-    key: 'name',
-    width: 240,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => h('div', { class: 'treaty-name' }, [
-      h('strong', row.name),
-      row.file_name ? h('small', row.file_name) : null,
-      row.error ? h('small', { class: 'error' }, row.error) : null,
-      h('small', { class: 'treaty-sub' }, treatySourceLabel(row.source_type)),
-    ]),
-  },
-  {
-    title: '简介',
-    key: 'summary',
-    width: 180,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => h('span', {
-      class: 'treaty-summary',
-      title: row.summary || '',
-    }, row.summary || '—'),
-  },
-  {
-    title: '状态',
-    key: 'status',
-    width: 130,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => row.status === 'UPLOADING'
-      ? h('div', { class: 'treaty-upload-progress' }, [
-          h(NProgress, {
-            type: 'line',
-            percentage: row.upload_progress || 0,
-            showIndicator: false,
-            height: 4,
-          }),
-          h('small', `${row.upload_progress || 0}% 上传中`),
-        ])
-      : h(NTag, {
-          size: 'small',
-          bordered: false,
-          type: treatyStatusType(row.status),
-        }, { default: () => treatyStatusLabel(row.status) }),
-  },
-  {
-    title: '原文',
-    key: 'original_chars',
-    width: 90,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => h('span', { class: 'num-cell' },
-      row.original_chars ? `${row.original_chars} 字` : '—'),
-  },
-  {
-    title: '整理后',
-    key: 'content_chars',
-    width: 90,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => h('span', { class: 'num-cell' },
-      row.status === 'READY' ? `${row.content_chars} 字` : '—'),
-  },
-  {
-    title: '上传时间',
-    key: 'created_at',
-    width: 135,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => treatyTimeLabel(row.created_at),
-  },
-  {
-    title: '解析耗时',
-    key: 'parse_ms',
-    width: 100,
-    align: 'center',
-    resizable: true,
-    sorter: { multiple: 1, compare: 'default' },
-    render: (row) => row.status === 'PARSING'
-      ? '解析中'
-      : row.parse_ms ? treatyDurationLabel(row.parse_ms) : '—',
-  },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 200,
-    align: 'center',
-    fixed: 'right',
-    resizable: false,
-    render: (row) => h('div', { class: 'treaty-row-actions' }, [
-      row.status === 'UPLOADING'
-        ? h(NButton, {
-            quaternary: true, size: 'tiny', type: 'warning',
-            title: '取消上传', 'aria-label': '取消上传',
-            onClick: () => cancelTreatyUpload(row),
-          }, { icon: () => h(CloseOutline), default: () => '取消' })
-        : null,
-      row.status === 'READY'
-        ? h(NButton, {
-            quaternary: true, size: 'tiny', type: 'primary',
-            title: '查看条约内容', 'aria-label': '查看条约内容',
-            onClick: () => openTreatyPreview(row),
-          }, { icon: () => h(EyeOutline), default: () => '查看' })
-        : null,
-      row.status === 'FAILED' && row.retryable
-        ? h(NButton, {
-            quaternary: true, size: 'tiny', type: 'warning',
-            title: '重新解析', 'aria-label': '重新解析',
-            onClick: () => reparseTreaty(row),
-          }, { icon: () => h(RefreshOutline), default: () => '重试' })
-        : null,
-      row.status !== 'UPLOADING'
-        ? h(NButton, {
-            quaternary: true, size: 'tiny', type: 'error',
-            title: '删除条约', 'aria-label': '删除条约',
-            onClick: () => confirmRemoveTreaty(row),
-          }, { icon: () => h(TrashOutline), default: () => '删除' })
-        : null,
-    ]),
-  },
-])
-
-function treatyRowClassName(row: AuditTreaty) {
-  return row.status === 'FAILED' ? 'failed-row' : ''
-}
-
-const treatyRowKey = (row: AuditTreaty) => row.id
-
-function treatyNameFromFile(fileName: string) {
-  const name = fileName.replace(/\.[^.]+$/, '').trim()
-  return (name || fileName || '未命名条约').slice(0, 255)
-}
-
-function openTreatyModal() {
-  treatyModalShow.value = true
-  void loadTreaties()
-}
-
-async function loadTreaties(silent = true) {
-  if (!editing.value) {
-    treatyDocs.value = []
+function handleKnowledgeCheck(keys: Array<string | number>) {
+  const selected = new Set(keys.map((key) => String(key)))
+  const next = form.knowledgeDirs.filter((path) => selected.has(path))
+  for (const row of knowledgeRows.value) {
+    if (selected.has(row.path) && !next.includes(row.path)) next.push(row.path)
+  }
+  if (next.length > KNOWLEDGE_MAX_DIRS) {
+    message.warning(`单个审核配置最多选择 ${KNOWLEDGE_MAX_DIRS} 个知识库目录`)
     return
   }
-  if (!silent) treatiesLoading.value = true
+  form.knowledgeDirs = next
+}
+
+function openKnowledgeModal() {
+  knowledgeModalShow.value = true
+  void loadKnowledgeDirs()
+}
+
+async function loadKnowledgeDirs() {
+  knowledgeLoading.value = true
+  knowledgeListError.value = ''
   try {
-    const result = await auditApi.listTreaties(editing.value.id)
-    const uploading = treatyDocs.value.filter((treaty) => treaty.status === 'UPLOADING')
-    treatyDocs.value = [...result.items, ...uploading]
-    if (result.parsing > 0) startTreatyPolling()
-    else stopTreatyPolling()
+    const result = await auditApi.listKnowledgeDirs()
+    knowledgeDirsAvailable.value = (result.items || []).map((item) => ({
+      ...item,
+      name: item.name || knowledgeDirName(item.path),
+    }))
+    if (!result.available) {
+      knowledgeListError.value = result.error || 'SAG 服务不可用，请确认已安装并启动 SAG CLI'
+    }
   } catch (error) {
-    if (!silent) message.error(error instanceof Error ? error.message : '加载审核条约失败')
+    knowledgeDirsAvailable.value = []
+    knowledgeListError.value = error instanceof Error ? error.message : '加载 SAG 知识库目录失败'
   } finally {
-    if (!silent) treatiesLoading.value = false
+    knowledgeLoading.value = false
   }
 }
 
-function startTreatyPolling() {
-  if (treatyPollTimer) return
-  treatyPollTimer = setInterval(() => {
-    void loadTreaties(true)
-  }, 2000)
-}
-
-function stopTreatyPolling() {
-  if (treatyPollTimer) {
-    clearInterval(treatyPollTimer)
-    treatyPollTimer = null
-  }
-}
-
-function triggerTreatyUpload() {
-  if (!editing.value) {
-    message.warning('请先保存审核配置，再添加审核条约')
+function insertKnowledgePlaceholder() {
+  if (!form.knowledgeDirs.length) {
+    message.warning('请先选择至少一个知识库目录')
     return
   }
-  treatyFileInput.value?.click()
-}
-
-function handleTreatyAdd(key: string) {
-  if (!editing.value) {
-    message.warning('请先保存审核配置，再添加审核条约')
+  if (form.reviewPrompt.includes(knowledgePlaceholder)) {
+    message.info('审核要求中已经有知识库占位符')
     return
   }
-  if (treatyDocs.value.length >= TREATY_MAX_COUNT) {
-    message.warning(`每个审核配置最多保存 ${TREATY_MAX_COUNT} 份审核条约`)
-    return
-  }
-  if (key === 'file') {
-    triggerTreatyUpload()
-    return
-  }
-  if (key === 'text') {
-    treatyTextModalShow.value = true
-  }
-}
-
-function updateTreatyDoc(id: string, patch: Partial<AuditTreaty>) {
-  const index = treatyDocs.value.findIndex((treaty) => treaty.id === id)
-  if (index >= 0) treatyDocs.value[index] = { ...treatyDocs.value[index], ...patch }
-}
-
-async function parseTreatyFile(file: File) {
-  if (!editing.value) return
-  if (treatyDocs.value.length >= TREATY_MAX_COUNT) {
-    message.warning(`每个审核配置最多保存 ${TREATY_MAX_COUNT} 份审核条约`)
-    return
-  }
-  if (file.size > TREATY_MAX_FILE_BYTES) {
-    message.warning(`${file.name} 超过 20MB，已跳过`)
-    return
-  }
-  const localID = `upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  treatyDocs.value.push({
-    id: localID,
-    name: treatyNameFromFile(file.name),
-    source_type: 'FILE',
-    file_name: file.name,
-    mime_type: file.type,
-    status: 'UPLOADING',
-    upload_progress: 0,
-    content: '',
-    original_chars: 0,
-    content_chars: 0,
-    created_at: new Date().toISOString(),
-  })
-  const payload = new FormData()
-  payload.append('name', treatyNameFromFile(file.name))
-  payload.append('file', file)
-  if (form.providerId) payload.append('provider_id', String(form.providerId))
-  const controller = new AbortController()
-  uploadControllers.set(localID, controller)
-  try {
-    const result = await auditApi.addTreaty(editing.value.id, payload, {
-      signal: controller.signal,
-      onUploadProgress: (percent) => updateTreatyDoc(localID, { upload_progress: percent }),
-    })
-    const index = treatyDocs.value.findIndex((treaty) => treaty.id === localID)
-    if (index >= 0) treatyDocs.value[index] = result.treaty
-    if (result.treaty.status === 'PARSING') startTreatyPolling()
-    if (result.treaty.status === 'FAILED') {
-      message.error(`${result.treaty.name}：${result.treaty.error || '解析失败'}`)
-    }
-  } catch (error) {
-    const index = treatyDocs.value.findIndex((treaty) => treaty.id === localID)
-    if (index >= 0) treatyDocs.value.splice(index, 1)
-    if (controller.signal.aborted) {
-      message.info('已取消上传')
-      void loadTreaties(true)
-    } else {
-      message.error(error instanceof Error ? error.message : '添加审核条约失败')
-      void loadTreaties(true)
-    }
-  } finally {
-    uploadControllers.delete(localID)
-  }
-}
-
-function cancelTreatyUpload(treaty: AuditTreaty) {
-  uploadControllers.get(treaty.id)?.abort()
-}
-
-async function handleTreatyFiles(event: Event) {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files || [])
-  input.value = ''
-  if (!editing.value || !files.length) return
-  const remaining = TREATY_MAX_COUNT - treatyDocs.value.length
-  if (remaining <= 0) {
-    message.warning(`每个审核配置最多保存 ${TREATY_MAX_COUNT} 份审核条约`)
-    return
-  }
-  if (files.length > remaining) {
-    message.warning(`最多还能添加 ${remaining} 份审核条约，已忽略多余文件`)
-  }
-  await Promise.all(files.slice(0, remaining).map((file) => parseTreatyFile(file)))
-}
-
-async function addTextTreaty() {
-  if (!editing.value) {
-    message.warning('请先保存审核配置，再添加审核条约')
-    return
-  }
-  if (treatyDocs.value.length >= TREATY_MAX_COUNT) {
-    message.warning(`每个审核配置最多保存 ${TREATY_MAX_COUNT} 份审核条约`)
-    return
-  }
-  const content = treatyText.value.trim()
-  if (content.length < 20) {
-    message.warning('请输入至少 20 个字符的有效条约文本')
-    return
-  }
-  if (content.length > 80000) {
-    message.warning('条约文本不能超过 8 万字，请拆分后再上传')
-    return
-  }
-  treatyTextParsing.value = true
-  try {
-    const payload = new FormData()
-    payload.append('name', treatyTextName.value.trim() || '手动输入条约')
-    payload.append('text', content)
-    if (form.providerId) payload.append('provider_id', String(form.providerId))
-    const result = await auditApi.addTreaty(editing.value.id, payload)
-    treatyDocs.value.push(result.treaty)
-    treatyText.value = ''
-    treatyTextName.value = ''
-    treatyTextModalShow.value = false
-    if (result.treaty.status === 'PARSING') {
-      startTreatyPolling()
-      message.success('条约已添加，正在后台解析')
-    } else if (result.treaty.status === 'FAILED') {
-      message.error(result.treaty.error || '条约内容无效')
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '添加审核条约失败')
-  } finally {
-    treatyTextParsing.value = false
-  }
-}
-
-async function reparseTreaty(treaty: AuditTreaty) {
-  if (!editing.value) return
-  const payload = new FormData()
-  if (form.providerId) payload.append('provider_id', String(form.providerId))
-  try {
-    const result = await auditApi.reparseTreaty(editing.value.id, treaty.id, payload)
-    const index = treatyDocs.value.findIndex((item) => item.id === treaty.id)
-    if (index >= 0) treatyDocs.value[index] = result.treaty
-    startTreatyPolling()
-    message.success('已重新提交解析')
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '重新解析失败')
-    void loadTreaties(true)
-  }
-}
-
-async function removeTreaty(id: string) {
-  if (!editing.value) return
-  try {
-    await auditApi.deleteTreaty(editing.value.id, id)
-    treatyDocs.value = treatyDocs.value.filter((treaty) => treaty.id !== id)
-    if (treatyPreviewDoc.value?.id === id) {
-      treatyPreviewShow.value = false
-      treatyPreviewDoc.value = null
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '删除审核条约失败')
-  }
-}
-
-function confirmRemoveTreaty(treaty: AuditTreaty) {
-  dialog.warning({
-    title: '删除审核条约',
-    content: `确认删除「${treaty.name}」？删除后该条约将不再参与审核，且无法恢复。`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      await removeTreaty(treaty.id)
-    },
-  })
-}
-
-function openTreatyPreview(treaty: AuditTreaty) {
-  treatyPreviewDoc.value = treaty
-  treatyPreviewShow.value = true
-}
-
-function insertTreatyPlaceholder() {
-  if (!readyTreaties.value.length) {
-    message.warning('请先添加并成功解析至少一份审核条约')
-    return
-  }
-  if (form.reviewPrompt.includes(treatyPlaceholder)) {
-    message.info('审核要求中已经有条约占位符')
-    return
-  }
-  form.reviewPrompt = `${form.reviewPrompt.trimEnd()}\n\n【审核条约】\n${treatyPlaceholder}`
-  message.success('已插入审核条约占位符')
+  form.reviewPrompt = `${form.reviewPrompt.trimEnd()}\n\n【审核知识库】\n${knowledgePlaceholder}`
+  message.success('已插入知识库占位符')
 }
 
 function resetForm() {
@@ -1122,6 +810,7 @@ function resetForm() {
   form.categories = []
   form.providerId = providers.value.find((p) => p.status === 'ACTIVE')?.id || providers.value[0]?.id || null
   form.reviewPrompt = defaultPrompt
+  form.knowledgeDirs = []
   form.rulesPreset = 'standard'
   form.rulesText = rulesTextForPreset('standard')
   form.routesText = defaultRoutesText
@@ -1162,9 +851,7 @@ async function openEdit(audit: Audit) {
   form.categories = (detail.categories || []).map((category) => ({ ...category }))
   form.providerId = detail.provider_id
   form.reviewPrompt = detail.review_prompt || defaultPrompt
-  treatyDocs.value = detail.treaties || []
-  if (treatyDocs.value.some((treaty) => treaty.status === 'PARSING')) startTreatyPolling()
-  else stopTreatyPolling()
+  form.knowledgeDirs = [...(detail.knowledge_dirs || [])]
   form.rulesPreset = 'keep'
   form.rulesText = JSON.stringify(detail.rules || [], null, 2)
   form.routesText = JSON.stringify(detail.routes || JSON.parse(defaultRoutesText), null, 2)
@@ -1622,6 +1309,7 @@ async function save(openGuide = true): Promise<Audit | null> {
     categories,
     provider_id: form.providerId,
     review_prompt: form.reviewPrompt,
+    knowledge_dirs: form.knowledgeDirs,
     default_result: form.defaultResult,
     on_model_fail: form.onModelFail,
     review_mode: form.reviewMode,
@@ -1762,10 +1450,7 @@ function buildAssistantCurrentConfig() {
     decision_mode: form.decisionMode,
     categories: form.categories,
     review_prompt: form.reviewPrompt,
-    treaties: readyTreaties.value.map((treaty) => ({
-      name: treaty.name,
-      content_chars: treaty.content_chars,
-    })),
+    knowledge_dirs: [...form.knowledgeDirs],
     rules,
     routes,
     default_result: form.defaultResult,
@@ -2085,11 +1770,7 @@ function openFieldAssistant(field: 'rules' | 'review_prompt') {
       name: category.name,
       result: category.result,
     })),
-    treaty_count: readyTreaties.value.length,
-    treaties: readyTreaties.value.map((treaty) => ({
-      name: treaty.name,
-      content_chars: treaty.content_chars,
-    })),
+    knowledge_dir_count: form.knowledgeDirs.length,
   }
   fieldAssistantShow.value = true
 }
@@ -2523,13 +2204,12 @@ onMounted(async () => {
             <div class="config-section-row">
               <div class="config-section-main">
                 <div class="config-section-title">
-                  审核条约
-                  <span>{{ treatySummary.ready }} 份已生效 / 共 {{ treatySummary.total }} 份</span>
-                  <n-tag v-if="treatySummary.parsing" size="small" type="info" :bordered="false">解析中</n-tag>
+                  审核知识库
+                  <span>{{ knowledgeSummary.count }} 个目录</span>
                 </div>
-                <p class="config-section-text">{{ treatySummary.preview }}</p>
+                <p class="config-section-text">{{ knowledgeSummary.preview }}</p>
               </div>
-              <n-button size="small" secondary aria-label="管理审核条约" @click="openTreatyModal" :disabled="!editing">编辑</n-button>
+              <n-button size="small" secondary aria-label="管理审核知识库" @click="openKnowledgeModal">编辑</n-button>
             </div>
             <div class="config-section-row">
               <div class="config-section-main">
@@ -2615,11 +2295,11 @@ onMounted(async () => {
                 <n-button
                   size="tiny"
                   secondary
-                  :disabled="!readyTreaties.length"
-                  title="在审核要求中插入审核条约占位符"
-                  @click="insertTreatyPlaceholder"
+                  :disabled="!form.knowledgeDirs.length"
+                  title="在审核要求中插入审核知识库占位符"
+                  @click="insertKnowledgePlaceholder"
                 >
-                  插入条约占位符
+                  插入知识库占位符
                 </n-button>
                 <n-button
                   size="tiny"
@@ -2641,8 +2321,8 @@ onMounted(async () => {
               placeholder="告诉模型该审核什么、什么情况通过/驳回/转人工"
             />
             <div class="form-hint">
-              这段要求会作为审核 Prompt 发送给通用模型，并作为 JEV 的 state 审核要求。已生效的审核条约会自动追加；
-              也可以用 <code>{{ treatyPlaceholder }}</code> 指定插入位置。
+              这段要求会作为审核 Prompt 发送给通用模型，并作为 JEV 的 state 审核要求。审核时会用待审内容向已选 SAG 知识库检索原文段落并自动追加；
+              也可以用 <code>{{ knowledgePlaceholder }}</code> 指定插入位置。
             </div>
           </div>
         </div>
@@ -2652,130 +2332,67 @@ onMounted(async () => {
       </div>
     </n-modal>
 
-    <n-modal v-model:show="treatyModalShow">
-      <div class="config-submodal wide treaty-modal">
+    <n-modal v-model:show="knowledgeModalShow">
+      <div class="config-submodal wide knowledge-modal">
         <div class="modal-head">
           <div>
-            <div class="modal-kicker">REVIEW TREATY</div>
-            <h2>审核条约</h2>
-            <p>上传条约文档或粘贴文本，由大模型整理成可执行的审核依据；只有成功解析的文件会参与判定。</p>
+            <div class="modal-kicker">KNOWLEDGE BASE</div>
+            <h2>审核知识库</h2>
+            <p>选择 SAG 已索引的本地文件夹，审核时用待审内容检索原文段落，连同文件路径与行号注入模型作为判定依据。</p>
           </div>
           <div class="modal-head-actions">
-            <n-dropdown :options="treatyAddOptions" trigger="click" @select="handleTreatyAdd">
-              <n-button size="small" type="primary" secondary :disabled="!editing || treatyDocs.length >= TREATY_MAX_COUNT" title="每个审核配置最多 30 份">
-                <template #icon><AddOutline /></template>
-                添加条约
-              </n-button>
-            </n-dropdown>
-            <button class="modal-close" type="button" title="关闭" aria-label="关闭" @click="treatyModalShow = false">×</button>
+            <n-button size="small" secondary :loading="knowledgeLoading" @click="loadKnowledgeDirs">
+              <template #icon><RefreshOutline /></template>
+              刷新目录
+            </n-button>
+            <button class="modal-close" type="button" title="关闭" aria-label="关闭" @click="knowledgeModalShow = false">×</button>
           </div>
         </div>
         <div class="submodal-body">
-          <input
-            ref="treatyFileInput"
-            type="file"
-            accept=".txt,.md,.markdown,.docx,.doc"
-            multiple
-            hidden
-            @change="handleTreatyFiles"
-          />
-          <TourPrompt tour-key="audit-treaty" label="审核条约" />
-          <div class="treaty-banner" data-tour="treaty-banner">
+          <TourPrompt tour-key="audit-knowledge" label="审核知识库" />
+          <div class="knowledge-banner" data-tour="knowledge-banner">
             <ShieldCheckmarkOutline />
             <div>
-              <strong>审核条约在服务器后台解析，关闭网页不会中断</strong>
-              <span>已生效条约会自动追加到审核要求，也可以用 <code>{{ treatyPlaceholder }}</code> 指定插入位置；解析完成后立即生效。</span>
+              <strong>SAG2 知识库：原文直接建关键词索引，单个 SQLite 文件，不做 Embedding</strong>
+              <span>
+                检索时 BM25 召回候选，由 JEV 决策模型判断证据并迭代扩展，返回原始段落及文件路径/行号；审核时每次只向一个目录检索。
+                请先在终端执行 <code>sag add &lt;目录&gt;</code>，或在 SAG Wiki 桌面端左侧「文件夹」添加文件夹。
+              </span>
             </div>
           </div>
-          <p class="treaty-formats">已添加 {{ treatyDocs.length }} / {{ TREATY_MAX_COUNT }} 条 · 支持 TXT / Markdown / DOCX；旧版 .doc 请另存为 .docx，单文件不超过 20MB。</p>
+          <div v-if="knowledgeListError" class="knowledge-error" data-tour="knowledge-error">
+            <WarningOutline />
+            <span>{{ knowledgeListError }}</span>
+          </div>
+          <p class="knowledge-formats">
+            已选择 {{ form.knowledgeDirs.length }} / {{ KNOWLEDGE_MAX_DIRS }} 个目录 · 原始文档保持在原目录，不会被移动、复制或删除；保存审核配置后生效。
+          </p>
 
-          <div v-if="!treatyDocs.length" class="treaty-empty">
-            <strong>还没有审核条约</strong>
-            <p v-if="editing">点击右上角「添加条约」，选择上传文件或录入纯文本。解析任务会进入服务器后台，成功后自动生效。</p>
-            <p v-else>请先保存审核配置，之后即可添加审核条约；解析任务会在服务器后台执行，关闭网页不会中断。</p>
+          <div v-if="!knowledgeRows.length && !knowledgeLoading" class="knowledge-empty">
+            <strong>还没有可用的 SAG 知识库目录</strong>
+            <p>请在终端执行 <code>sag add &lt;文档目录&gt;</code>，或在 SAG Wiki 桌面端添加文件夹，然后点击右上角「刷新目录」。</p>
           </div>
 
-          <div v-else class="treaty-table-wrap" data-tour="treaty-table">
+          <div v-else class="knowledge-table-wrap" data-tour="knowledge-table">
             <n-data-table
-              :columns="treatyColumns"
-              :data="treatyDocs"
-              :row-key="treatyRowKey"
-              :row-class-name="treatyRowClassName"
-              :scroll-x="1190"
-              max-height="calc(100vh - 320px)"
+              :columns="knowledgeColumns"
+              :data="knowledgeRows"
+              :row-key="knowledgeRowKey"
+              :checked-row-keys="form.knowledgeDirs"
+              :loading="knowledgeLoading"
+              :scroll-x="820"
+              max-height="calc(100vh - 340px)"
               striped
               size="small"
               :bordered="false"
               class="sdv-data-table"
+              @update:checked-row-keys="handleKnowledgeCheck"
             />
           </div>
-
         </div>
         <div class="modal-footer">
-          <span class="treaty-footer-note">解析任务持续运行在服务器，关闭网页不会影响结果</span>
-          <n-button type="primary" @click="treatyModalShow = false">完成</n-button>
-        </div>
-      </div>
-    </n-modal>
-
-    <n-modal v-model:show="treatyTextModalShow">
-      <div class="config-submodal compact treaty-text-modal">
-        <div class="modal-head">
-          <div>
-            <div class="modal-kicker">NEW TREATY</div>
-            <h2>录入纯文本条约</h2>
-            <p>粘贴原始条款，解析完成后加入审核条约列表。</p>
-          </div>
-          <div class="modal-head-actions">
-            <button class="modal-close" type="button" title="关闭" aria-label="关闭" @click="treatyTextModalShow = false">×</button>
-          </div>
-        </div>
-        <div class="submodal-body">
-          <div class="field">
-            <label>条约名称 <span class="form-optional">可选</span></label>
-            <n-input v-model:value="treatyTextName" size="small" placeholder="例如：工程档案归档规范" />
-          </div>
-          <div class="field">
-            <label>原始文本 <span class="form-optional">最多 8 万字</span></label>
-            <VirtualTextEditor v-model="treatyText" :max-length="80000" height="300px" />
-            <div class="form-hint">编辑器使用虚拟渲染，长文本不会卡住页面；解析会调用通用大模型，文档较长时需要一些时间。</div>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <n-button :disabled="treatyTextParsing" @click="treatyTextModalShow = false">取消</n-button>
-          <n-button
-            type="primary"
-            :loading="treatyTextParsing"
-            :disabled="!treatyText.trim()"
-            @click="addTextTreaty"
-          >
-            解析并添加
-          </n-button>
-        </div>
-      </div>
-    </n-modal>
-
-    <n-modal v-model:show="treatyPreviewShow">
-      <div class="config-submodal compact treaty-preview-modal">
-        <div class="modal-head">
-          <div>
-            <div class="modal-kicker">TREATY CONTENT</div>
-            <h2>{{ treatyPreviewDoc?.name || '审核条约' }}</h2>
-            <p>
-              <template v-if="treatyPreviewDoc">
-                {{ treatySourceLabel(treatyPreviewDoc.source_type) }} · 原文 {{ treatyPreviewDoc.original_chars }} 字 · 整理后 {{ treatyPreviewDoc.content_chars }} 字
-              </template>
-            </p>
-          </div>
-          <div class="modal-head-actions">
-            <button class="modal-close" type="button" title="关闭" aria-label="关闭" @click="treatyPreviewShow = false">×</button>
-          </div>
-        </div>
-        <div class="submodal-body">
-          <pre class="treaty-content">{{ treatyPreviewDoc?.content || '暂无内容' }}</pre>
-        </div>
-        <div class="modal-footer">
-          <n-button type="primary" @click="treatyPreviewShow = false">关闭</n-button>
+          <span class="knowledge-footer-note">审核时检索失败会按模型失败兜底策略处理，不会在缺少知识库依据时伪造结果</span>
+          <n-button type="primary" @click="knowledgeModalShow = false">完成</n-button>
         </div>
       </div>
     </n-modal>
@@ -3794,8 +3411,8 @@ onMounted(async () => {
   height: min(620px, calc(100vh - 40px));
 }
 
-.config-submodal.treaty-modal {
-  height: min(760px, calc(100vh - 40px));
+.config-submodal.knowledge-modal {
+  height: min(720px, calc(100vh - 40px));
 }
 
 .prompt-actions {
@@ -3813,7 +3430,26 @@ onMounted(async () => {
   font-size: 9.5px;
 }
 
-.treaty-banner {
+.config-submodal.knowledge-modal {
+  height: min(720px, calc(100vh - 40px));
+}
+
+.prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.form-hint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #eef2f8;
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.knowledge-banner {
   display: flex;
   align-items: flex-start;
   gap: 9px;
@@ -3823,7 +3459,7 @@ onMounted(async () => {
   background: var(--brand-softer);
 }
 
-.treaty-banner :deep(svg) {
+.knowledge-banner :deep(svg) {
   width: 16px;
   height: 16px;
   margin-top: 1px;
@@ -3831,25 +3467,25 @@ onMounted(async () => {
   flex: none;
 }
 
-.treaty-banner strong,
-.treaty-banner span {
+.knowledge-banner strong,
+.knowledge-banner span {
   display: block;
 }
 
-.treaty-banner strong {
+.knowledge-banner strong {
   color: var(--text);
   font-size: 10.5px;
   font-weight: 620;
 }
 
-.treaty-banner span {
+.knowledge-banner span {
   margin-top: 3px;
   color: var(--muted);
   font-size: 9.5px;
   line-height: 1.55;
 }
 
-.treaty-banner code {
+.knowledge-banner code {
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--surface-strong);
@@ -3858,14 +3494,35 @@ onMounted(async () => {
   font-size: 9px;
 }
 
-.treaty-formats {
+.knowledge-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--red-soft-2);
+  border-radius: 9px;
+  background: var(--red-soft-2);
+  color: var(--red);
+  font-size: 9.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.knowledge-error :deep(svg) {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.knowledge-formats {
   margin: 7px 0 0;
   color: var(--muted-light);
   font-size: 9px;
   line-height: 1.5;
 }
 
-.treaty-empty {
+.knowledge-empty {
   margin-top: 12px;
   padding: 26px 14px;
   border: 1px dashed var(--border);
@@ -3875,20 +3532,28 @@ onMounted(async () => {
   text-align: center;
 }
 
-.treaty-empty strong {
+.knowledge-empty strong {
   display: block;
   color: var(--text);
   font-size: 11px;
 }
 
-.treaty-empty p {
+.knowledge-empty p {
   margin: 5px auto 0;
   max-width: 540px;
   font-size: 10px;
   line-height: 1.6;
 }
 
-.treaty-table-wrap {
+.knowledge-empty code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface-strong);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+.knowledge-table-wrap {
   overflow: hidden;
   margin-top: 12px;
   border: 1px solid var(--border);
@@ -3896,151 +3561,39 @@ onMounted(async () => {
   background: var(--card);
 }
 
-.treaty-table {
-  width: 100%;
-  min-width: 960px;
-  border-collapse: collapse;
-}
-
-.treaty-table th {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-soft);
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 550;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.treaty-table td {
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-  font-size: 10px;
-  text-align: center;
-  vertical-align: middle;
-}
-
-.treaty-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.treaty-table tbody tr:hover {
-  background: var(--surface-soft);
-}
-
-.treaty-table tbody tr.failed {
-  background: var(--red-soft-2);
-}
-
-.treaty-upload-progress {
-  width: 120px;
-  margin: 0 auto;
-  color: var(--muted);
-  font-size: 8.5px;
-}
-
-.treaty-upload-progress :deep(.n-progress) {
-  margin-bottom: 3px;
-}
-
-.treaty-summary {
-  display: block;
-  overflow: hidden;
-  max-width: 210px;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.treaty-sub {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted-light);
-  font-size: 8px;
-  font-weight: 400;
-}
-
-.treaty-table .num {
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 9.5px;
-  text-align: center;
-  white-space: nowrap;
-}
-
-.treaty-table .actions {
-  text-align: center;
-  white-space: nowrap;
-}
-
-.treaty-row-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-.treaty-name {
+.knowledge-dir-cell {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  align-items: center;
   gap: 2px;
-  text-align: center;
 }
 
-.treaty-name strong,
-.treaty-name small {
+.knowledge-dir-cell strong,
+.knowledge-dir-cell small {
   overflow: hidden;
-  max-width: 320px;
+  max-width: 520px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.treaty-name strong {
+.knowledge-dir-cell strong {
   color: var(--text);
   font-size: 10.5px;
   font-weight: 600;
 }
 
-.treaty-name small {
+.knowledge-dir-cell small {
   color: var(--muted-light);
   font-size: 8.5px;
 }
 
-.treaty-name small.error {
-  max-width: 360px;
+.knowledge-dir-cell small.error {
   color: var(--red);
   white-space: normal;
 }
 
-.treaty-source {
-  color: var(--muted);
-  font-size: 9.5px;
-}
-
-.treaty-table :deep(.n-tag) {
+.knowledge-table-wrap :deep(.n-tag) {
   font-size: 9px;
-}
-
-.treaty-content {
-  margin: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-soft);
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  line-height: 1.75;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.treaty-preview-modal {
-  height: min(640px, calc(100vh - 40px));
 }
 
 .form-optional {
@@ -4049,7 +3602,7 @@ onMounted(async () => {
   font-weight: 400;
 }
 
-.treaty-footer-note {
+.knowledge-footer-note {
   margin-right: auto;
   color: var(--muted-light);
   font-size: 9.5px;
@@ -4242,21 +3795,16 @@ onMounted(async () => {
     padding: 12px 18px 16px;
   }
 
-  .config-submodal.treaty-modal,
-  .config-submodal.treaty-preview-modal {
+  .config-submodal.knowledge-modal {
     height: calc(100vh - 20px);
   }
 
-  .treaty-table {
-    min-width: 640px;
-  }
-
-  .treaty-name strong,
-  .treaty-name small {
+  .knowledge-dir-cell strong,
+  .knowledge-dir-cell small {
     max-width: 180px;
   }
 
-  .treaty-footer-note {
+  .knowledge-footer-note {
     display: none;
   }
 }

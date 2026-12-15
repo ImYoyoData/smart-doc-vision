@@ -21,7 +21,7 @@ const chatHTTPTimeout = 10 * time.Minute
 
 // First-response (headers) timeout is deliberately short so a dead provider
 // fails over quickly; after headers arrive the body may stream/write for up to
-// chatHTTPTimeout. This is the 20s first-response limit used by the treaty and
+// chatHTTPTimeout. This is the 20s first-response limit used by the
 // assistant paths.
 var chatHTTPClient = func() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()

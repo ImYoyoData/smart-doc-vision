@@ -20,6 +20,7 @@ import (
 	"smartdoc-vision/backend/internal/logging"
 	"smartdoc-vision/backend/internal/media"
 	"smartdoc-vision/backend/internal/model"
+	"smartdoc-vision/backend/internal/sag"
 	"smartdoc-vision/backend/internal/security"
 	"smartdoc-vision/backend/internal/service"
 	"smartdoc-vision/backend/internal/storage"
@@ -37,6 +38,7 @@ type Server struct {
 	tasks     *service.TaskService
 	media     *media.Loader
 	filestore storage.Store
+	sag       *sag.Client
 	// schemaGate restricts the instance to super-admin login and schema
 	// endpoints while the database structure needs an explicit upgrade.
 	schemaGate bool
@@ -56,6 +58,7 @@ func NewServer(cfg config.Config, db *gorm.DB, cache *redis.Client, cipher *secu
 		engine: eng,
 		tasks:  tasks,
 		media:  loader,
+		sag:    sag.NewClientWithBin(cfg.SAGBin),
 		roles:  map[string]catalog.RoleDefinition{},
 	}
 	if loader != nil {
@@ -189,10 +192,7 @@ func (s *Server) Router() *gin.Engine {
 			auth.POST("/scripts/assistant/stream", s.scriptAssistantStream)
 			auth.POST("/scripts/simulate", s.simulateScript)
 			auth.GET("/audits/:id", s.getAudit)
-			auth.GET("/audits/:id/treaties", s.listAuditTreaties)
-			auth.POST("/audits/:id/treaties", s.addAuditTreaty)
-			auth.DELETE("/audits/:id/treaties/:treatyID", s.deleteAuditTreaty)
-			auth.POST("/audits/:id/treaties/:treatyID/reparse", s.reparseAuditTreaty)
+			auth.GET("/knowledge/dirs", s.listKnowledgeDirs)
 			auth.PUT("/audits/:id", s.updateAudit)
 			auth.DELETE("/audits/:id", s.deleteAudit)
 			auth.POST("/audits/:id/restore", s.restoreAudit)

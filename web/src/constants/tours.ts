@@ -168,7 +168,7 @@ const pageTours: Record<string, TourDefinition> = {
       {
         target: '[data-tour="audits-list"]',
         title: '配置卡片',
-        body: '每张卡片是一套完整的审核流程：媒体类型、绑定的模型、审核要求、条约、规则组、结果动作和触发方式。卡片上的状态开关决定它能否被任务和开放 API 使用。',
+        body: '每张卡片是一套完整的审核流程：媒体类型、绑定的模型、审核要求、知识库、规则组、结果动作和触发方式。卡片上的状态开关决定它能否被任务和开放 API 使用。',
       },
       {
         title: '接入与复制',
@@ -366,7 +366,7 @@ const formTours: Record<string, TourDefinition> = {
       {
         target: '[data-tour="audit-sections"]',
         title: '详细配置',
-        body: '审核条约、审核要求、规则阈值、结果路由、脚本动作和触发方式都在这里按需展开编辑。每一项都会单独开弹窗，主表单只保留摘要。',
+        body: '审核知识库、审核要求、规则阈值、结果路由、脚本动作和触发方式都在这里按需展开编辑。每一项都会单独开弹窗，主表单只保留摘要。',
       },
       {
         target: '[data-tour="audit-footer"]',
@@ -522,8 +522,8 @@ const formTours: Record<string, TourDefinition> = {
     steps: [
       {
         target: '[data-tour="prompt-actions"]',
-        title: '插入条约与 AI 优化',
-        body: '「插入条约占位符」会把已生效的审核条约插到光标位置，用 {{AUDIT_TREATY}} 指定准确落点；「AI 优化提示词」会根据你的描述改写当前要求，结果需要你确认后才会写回。',
+        title: '插入知识库与 AI 优化',
+        body: '「插入知识库占位符」会把已选 SAG 知识库的检索落点插到光标位置，用 {{AUDIT_KNOWLEDGE}} 指定准确落点；「AI 优化提示词」会根据你的描述改写当前要求，结果需要你确认后才会写回。',
       },
       {
         target: '[data-tour="prompt-text"]',
@@ -532,23 +532,23 @@ const formTours: Record<string, TourDefinition> = {
       },
     ],
   },
-  'audit-treaty': {
-    key: 'audit-treaty',
-    title: '审核条约引导',
+  'audit-knowledge': {
+    key: 'audit-knowledge',
+    title: '审核知识库引导',
     steps: [
       {
-        target: '[data-tour="treaty-banner"]',
-        title: '条约如何生效',
-        body: '上传的条约由服务器后台解析，关闭网页不会中断。解析成功后条约会自动追加到审核要求里，也可以在前面用占位符指定插入位置。只有解析成功的条约才参与判定。',
+        target: '[data-tour="knowledge-banner"]',
+        title: '知识库如何生效',
+        body: '审核知识库接入 SAG Wiki / SAG CLI：原文直接建关键词索引，保存在单个 SQLite 文件，不做 Embedding。审核时用待审内容检索原文段落，连同文件路径与行号注入模型，也可以在前面用占位符指定插入位置。',
       },
       {
-        target: '[data-tour="treaty-table"]',
-        title: '条约列表',
-        body: '表格展示每份条约的解析状态、字符数和生效情况。解析失败时可以查看失败原因并重新解析；失效的条约不会影响审核，但会保留在列表里方便排查。',
+        target: '[data-tour="knowledge-table"]',
+        title: '知识库目录列表',
+        body: '表格列出当前 SAG 已注册的本地文件夹、索引状态和已索引文件数，勾选需要参与本次审核的目录。目录由 SAG CLI 的 sag add 或 SAG Wiki 桌面端「文件夹」维护，这里只做选择，不会移动或删除原文件。',
       },
       {
-        title: '格式与限制',
-        body: '支持 TXT、Markdown、DOCX，旧版 .doc 请先另存为 .docx，单文件不超过 20MB，每个审核配置最多 30 份。条约内容过长会自动截断，建议只保留与判定直接相关的条款。',
+        title: '目录限制与兜底',
+        body: '每个审核配置最多选择 20 个目录，审核时每次只向一个目录检索并合并去重结果。若目录未注册、索引未就绪或 JEV 模型未配置，审核会按模型失败兜底策略处理，不会伪造知识库依据。',
       },
     ],
   },

@@ -258,22 +258,12 @@ export interface AuditCategory {
   result: string
 }
 
-export interface AuditTreaty {
-  id: string
+export interface KnowledgeDir {
+  path: string
   name: string
-  source_type: 'FILE' | 'TEXT' | string
-  file_name?: string
-  mime_type?: string
-  status: 'READY' | 'FAILED' | 'PARSING' | 'UPLOADING' | string
-  upload_progress?: number
-  content: string
-  original_chars: number
-  content_chars: number
-  summary?: string
-  parse_ms?: number
+  status: string
+  count: number
   error?: string
-  retryable?: boolean
-  created_at?: string
 }
 
 export interface Audit {
@@ -289,7 +279,7 @@ export interface Audit {
   provider_name?: string
   provider_kind?: string
   review_prompt: string
-  treaties?: AuditTreaty[]
+  knowledge_dirs?: string[]
   rules: RuleGroup[]
   routes: Record<string, unknown>
   default_result: string
@@ -928,13 +918,6 @@ export interface AuditAssistantResult {
   steps?: AuditAssistantStep[]
   images?: number
   usage?: AssistantUsage
-}
-
-export interface TreatyParseResult {
-  treaty: AuditTreaty
-  provider_id: number
-  provider_name: string
-  model: string
 }
 
 export interface AuditFieldAssistantResult {

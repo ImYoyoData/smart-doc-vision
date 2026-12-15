@@ -122,6 +122,7 @@ func (e *Engine) reviewWithFailover(
 	audit model.Audit,
 	input model.TaskInput,
 	primary model.AIProvider,
+	knowledge string,
 ) (*model.Verdict, model.AIProvider, error) {
 	preferReasoning := ai.ParseConfig(primary).PreferReasoning
 	candidates, err := e.providerCandidates(primary, preferReasoning)
@@ -154,10 +155,11 @@ func (e *Engine) reviewWithFailover(
 		attemptCtx, cancel := context.WithTimeout(ctx, reviewAttemptTimeout(candidate.Kind))
 		started := time.Now()
 		verdict, reviewErr := adapter.Review(attemptCtx, ai.Request{
-			Provider: candidate,
-			APIKey:   apiKey,
-			Audit:    audit,
-			Input:    input,
+			Provider:  candidate,
+			APIKey:    apiKey,
+			Audit:     audit,
+			Input:     input,
+			Knowledge: knowledge,
 		})
 		cancel()
 		if reviewErr == nil && verdict != nil {

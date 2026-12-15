@@ -32,6 +32,7 @@ type auditInput struct {
 	Categories      []model.AuditCategory `json:"categories"`
 	ProviderID      uint64                `json:"provider_id"`
 	ReviewPrompt    string                `json:"review_prompt"`
+	KnowledgeDirs   []string              `json:"knowledge_dirs"`
 	Strictness      string                `json:"strictness"`
 	Rules           json.RawMessage       `json:"rules"`
 	Routes          json.RawMessage       `json:"routes"`
@@ -87,7 +88,7 @@ func (s *Server) listAudits(c *gin.Context) {
 		return
 	}
 	var audits []model.Audit
-	if err := q.Omit("treaties").Order("updated_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&audits).Error; err != nil {
+	if err := q.Order("updated_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&audits).Error; err != nil {
 		serverError(c, err)
 		return
 	}
@@ -168,6 +169,11 @@ func (s *Server) createAudit(c *gin.Context) {
 	if len(storedRoutes) == 0 || string(storedRoutes) == "null" {
 		storedRoutes = json.RawMessage(catalog.DefaultRoutes())
 	}
+	knowledgeDirs, err := normalizeKnowledgeDirs(req.KnowledgeDirs)
+	if err != nil {
+		badRequest(c, err.Error())
+		return
+	}
 	status := req.Status
 	if status == "" {
 		status = model.AuditActive
@@ -176,7 +182,8 @@ func (s *Server) createAudit(c *gin.Context) {
 		ProjectID: req.ProjectID, Name: req.Name, Code: req.Code, Description: req.Description,
 		MediaTypes: model.JSONBytes(req.MediaTypes), DecisionMode: req.DecisionMode,
 		Categories: model.JSONBytes(req.Categories), ProviderID: provider.ID,
-		ReviewPrompt: req.ReviewPrompt, Rules: model.JSONText(storedRules), Routes: model.JSONText(storedRoutes),
+		ReviewPrompt: req.ReviewPrompt, KnowledgeDirs: model.JSONBytes(knowledgeDirs),
+		Rules: model.JSONText(storedRules), Routes: model.JSONText(storedRoutes),
 		DefaultResult: defaultResult(req.DefaultResult), OnModelFail: defaultResult(req.OnModelFail),
 		ReviewMode:      normalizeReviewMode(req.ReviewMode),
 		DedupeWindowSec: dedupeWindow(req.DedupeWindowSec), Status: status, Version: 1, CreatedBy: user.ID,
@@ -225,6 +232,14 @@ func (s *Server) updateAudit(c *gin.Context) {
 	}
 	if req.ReviewPrompt != "" {
 		audit.ReviewPrompt = req.ReviewPrompt
+	}
+	if req.KnowledgeDirs != nil {
+		knowledgeDirs, err := normalizeKnowledgeDirs(req.KnowledgeDirs)
+		if err != nil {
+			badRequest(c, err.Error())
+			return
+		}
+		audit.KnowledgeDirs = model.JSONBytes(knowledgeDirs)
 	}
 	if len(req.MediaTypes) > 0 {
 		if err := validateMediaTypes(req.MediaTypes); err != nil {

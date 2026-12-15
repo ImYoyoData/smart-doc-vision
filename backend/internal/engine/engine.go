@@ -27,6 +27,7 @@ import (
 	"smartdoc-vision/backend/internal/model"
 	"smartdoc-vision/backend/internal/notify"
 	"smartdoc-vision/backend/internal/rules"
+	"smartdoc-vision/backend/internal/sag"
 	"smartdoc-vision/backend/internal/security"
 )
 
@@ -49,6 +50,7 @@ type Engine struct {
 	cipher *security.Cipher
 	cfg    config.Config
 	loader *media.Loader
+	sag    *sag.Client
 	queue  chan queueEntry
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -79,6 +81,7 @@ func New(db *gorm.DB, cache *redis.Client, cipher *security.Cipher, cfg config.C
 		cipher:  cipher,
 		cfg:     cfg,
 		loader:  loader,
+		sag:     sag.NewClientWithBin(cfg.SAGBin),
 		queue:   make(chan queueEntry, 2000),
 		ctx:     ctx,
 		cancel:  cancel,
@@ -329,7 +332,15 @@ func (e *Engine) process(taskID uint64) {
 	}
 
 	started := time.Now()
-	verdict, usedProvider, reviewErr := e.reviewWithFailover(ctx, task, audit, input, provider)
+	knowledgeContext, knowledgeCitations, knowledgeErr := e.retrieveKnowledge(ctx, audit, input)
+	var verdict *model.Verdict
+	usedProvider := provider
+	var reviewErr error
+	if knowledgeErr != nil {
+		reviewErr = knowledgeErr
+	} else {
+		verdict, usedProvider, reviewErr = e.reviewWithFailover(ctx, task, audit, input, provider, knowledgeContext)
+	}
 	if verdict == nil {
 		verdict = &model.Verdict{}
 	}
@@ -402,6 +413,9 @@ func (e *Engine) process(taskID uint64) {
 		"routes":              routeResults,
 		"media_type":          task.MediaType,
 		"callback":            nil,
+	}
+	if len(knowledgeCitations) > 0 {
+		resultDetail["knowledge"] = knowledgeCitations
 	}
 	if finalResult == model.ResultReview && audit.ReviewMode == model.ReviewModeExternal {
 		resultDetail["external_review"] = true

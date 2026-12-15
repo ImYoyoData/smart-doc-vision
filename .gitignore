@@ -33,6 +33,7 @@ tmp/
 .DS_Store
 
 # local runtime artifacts
+.codegraph/
 backend.log
 web.log
 run-backend.log

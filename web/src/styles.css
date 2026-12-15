@@ -436,7 +436,7 @@ textarea {
   font-size: 11.5px;
 }
 
-/* Naive UI data tables used by 审核任务 / 审计日志 / 审核条约 */
+/* Naive UI data tables used by 审核任务 / 审计日志 / 审核知识库 */
 .sdv-data-table .n-data-table-th {
   padding: 10px 9px;
   text-align: center;
@@ -565,75 +565,6 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 6px;
-}
-
-.sdv-data-table .treaty-name {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  text-align: center;
-}
-
-.sdv-data-table .treaty-name strong,
-.sdv-data-table .treaty-name small {
-  overflow: hidden;
-  max-width: 320px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sdv-data-table .treaty-name strong {
-  color: var(--text);
-  font-size: 10.5px;
-  font-weight: 600;
-}
-
-.sdv-data-table .treaty-name small {
-  color: var(--muted-light);
-  font-size: 8.5px;
-}
-
-.sdv-data-table .treaty-name small.error {
-  max-width: 360px;
-  color: var(--red);
-  white-space: normal;
-}
-
-.sdv-data-table .treaty-sub {
-  display: block;
-  margin-top: 2px;
-  color: var(--muted-light);
-  font-size: 8px;
-  font-weight: 400;
-}
-
-.sdv-data-table .treaty-summary {
-  display: block;
-  overflow: hidden;
-  max-width: 210px;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sdv-data-table .treaty-upload-progress {
-  width: 120px;
-  margin: 0 auto;
-  color: var(--muted);
-  font-size: 8.5px;
-}
-
-.sdv-data-table .treaty-upload-progress .n-progress {
-  margin-bottom: 3px;
-}
-
-.sdv-data-table .treaty-row-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
 }
 
 .sdv-data-table .recycle-name {
